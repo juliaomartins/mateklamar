@@ -1,0 +1,8 @@
+# Third-party agent skill folders
+.kiro
+.claude
+.agents
+
+# Build output and dependencies
+.next
+node_modules
