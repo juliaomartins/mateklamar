@@ -1,0 +1,258 @@
+@import "tailwindcss" source(none);
+
+/* Scan only project source; never the agent skill folders. */
+@source "../app";
+@source "../components";
+@source "../lib";
+@source not "../.kiro";
+@source not "../.claude";
+@source not "../.agents";
+
+/*
+ * Design_Tokens mirror (Req 13.1).
+ *
+ * `lib/design/tokens.ts` is the source of truth. The two @theme blocks below
+ * copy every CSS-facing token, and `lib/design/tokens.parity.test.ts` checks
+ * that both agree. Edit a value in tokens.ts first, then here.
+ *
+ * Naming is mechanical. `<kebab>` is the camelCase key in kebab-case
+ * (bgDoor -> bg-door, sealedPassage -> sealed-passage).
+ *
+ *   color.<key>                  --color-<kebab>              hex, lowercased by Prettier
+ *   font.<key>                   --font-<key>                 var(<font.variable>), <font.fallback>
+ *   typeScale.<key>              --text-<key>                 as authored
+ *   space["<n>"]                 --spacing-<n>                as authored
+ *   radius.<key>                 --radius-<key>               as authored
+ *   layout.<key>                 --layout-<kebab>             as authored
+ *   focusRing.width / .offset    --focus-ring-width / -offset as authored
+ *   focusRing.color              --focus-ring-color           var(--color-<kebab of the color name>)
+ *   motionDuration.<key>         --motion-<key>               <n>ms
+ *   motionEase.<key>.css         --ease-<key>                 as authored
+ *   zLayer.<key>                 --z-<kebab>                  as authored
+ *   atmosphereGradient.<key>     --gradient-<kebab>           as authored
+ *   atmosphereOpacity.<key>      --opacity-<key>              as authored
+ *   intensityTier[k]             --intensity-bg-<k>           .background (hex, lowercased)
+ *                                --distortion-<k>             .distortionScale
+ *                                --fog-<k>                    .fogOpacity
+ *                                --dust-<k>                   .dustDensity
+ *                                --tint-darken-<k>            .tintDarken
+ *
+ * Compare hex values case-insensitively: tokens.ts authors them uppercase and
+ * Prettier prints them lowercase. Multi-line values (gradients, font stacks)
+ * are Prettier line wraps; before comparing, collapse runs of whitespace to
+ * one space and drop whitespace right after "(" and right before ")".
+ *
+ * Font stacks: a family name is quoted only if it contains a space. Generic
+ * families (serif, sans-serif, monospace, system-ui, ui-monospace) are never
+ * quoted, because quoting would turn them into ordinary family names.
+ *
+ * Tailwind namespaces:
+ * - The color, font, type scale, radius, ease, and animate namespaces are reset
+ *   with `initial`, so only project tokens generate utilities (Req 13.4).
+ *   `text-zinc-500`, `font-sans`, `rounded-lg`, `ease-in`, and `animate-spin`
+ *   produce no CSS. GSAP is the only animation engine, so CSS animate
+ *   utilities are removed too.
+ * - Spacing keeps Tailwind's `--spacing` multiplier (0.25rem), so every
+ *   numeric utility (`gap-5`, `p-10`) still works. The project steps sit on the
+ *   same 4px grid and are declared as named `--spacing-<n>` steps, so `gap-2`
+ *   reads `var(--spacing-2)`, which is the token, with the same value as the
+ *   default calc().
+ * - `--z-*`, `--motion-*`, `--layout-*`, `--focus-ring-*`, `--gradient-*`, and
+ *   the intensity tiers are outside Tailwind's namespaces. Use them as
+ *   variables, e.g. `z-(--z-control-bar)`, `duration-(--motion-base)`,
+ *   `max-w-(--layout-column-text)`, `bg-(image:--gradient-vignette)`.
+ * - `static` emits every variable even when no utility uses it, because GSAP,
+ *   inline styles, and the intensity tiers read them at runtime.
+ */
+@theme static {
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --ease-*: initial;
+  --animate-*: initial;
+
+  /* color */
+  --color-abyss: #06060a;
+  --color-bg-door: #0b0a0c;
+  --color-bg-whisper: #080a0b;
+  --color-bg-visitor: #0a0709;
+  --color-bg-warning: #0c0808;
+  --color-bg-final: #0a0608;
+  --color-scrim: #101014;
+  --color-bone: #e5e3de;
+  --color-ash: #aba59b;
+  --color-ash-dim: #928c82;
+  --color-blood: #e63950;
+  --color-crimson-deep: #7a1620;
+  --color-ochre: #8c6c36;
+  --color-blood-veil: #f2c7cc;
+
+  /* typeScale */
+  --text-caption: 0.875rem;
+  --text-body: 1rem;
+  --text-lead: 1.25rem;
+  --text-h3: 1.5rem;
+  --text-h2: 2.25rem;
+  --text-display: clamp(3rem, 12vw, 9rem);
+
+  /* space */
+  --spacing-0: 0;
+  --spacing-1: 0.25rem;
+  --spacing-2: 0.5rem;
+  --spacing-3: 0.75rem;
+  --spacing-4: 1rem;
+  --spacing-6: 1.5rem;
+  --spacing-8: 2rem;
+  --spacing-12: 3rem;
+  --spacing-16: 4rem;
+  --spacing-24: 6rem;
+
+  /* radius */
+  --radius-none: 0;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-full: 9999px;
+
+  /* layout */
+  --layout-measure: 66ch;
+  --layout-column-text: min(92vw, 66ch);
+  --layout-column-hero: min(92vw, 72rem);
+  --layout-section-height: 100dvh;
+  --layout-touch-target: 2.75rem;
+  --layout-touch-gap: 0.5rem;
+
+  /* focusRing */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --focus-ring-color: var(--color-blood);
+
+  /* motionDuration */
+  --motion-instant: 120ms;
+  --motion-quick: 240ms;
+  --motion-base: 600ms;
+  --motion-cinematic: 1400ms;
+  --motion-drift: 18000ms;
+
+  /* motionEase (.css) */
+  --ease-emerge: cubic-bezier(0.215, 0.61, 0.355, 1);
+  --ease-sink: cubic-bezier(0.455, 0.03, 0.515, 0.955);
+  --ease-dread: cubic-bezier(0.7, 0, 0.2, 1);
+
+  /* zLayer */
+  --z-backdrop: 0;
+  --z-fog: 1;
+  --z-dust: 2;
+  --z-vignette: 3;
+  --z-grain: 4;
+  --z-content: 10;
+  --z-sealed-passage: 20;
+  --z-scare-overlay: 100;
+  --z-control-bar: 110;
+
+  /* atmosphereGradient */
+  --gradient-vignette: radial-gradient(
+    ellipse 120% 90% at 50% 45%,
+    rgb(6 6 10 / 0) 40%,
+    rgb(6 6 10 / 0.7) 78%,
+    rgb(6 6 10 / 0.96) 100%
+  );
+  --gradient-fog-blob: radial-gradient(
+    closest-side,
+    rgb(229 227 222 / 0.16),
+    rgb(229 227 222 / 0) 100%
+  );
+  --gradient-directional-light: linear-gradient(
+    172deg,
+    rgb(242 199 204 / 0.07) 0%,
+    rgb(242 199 204 / 0) 55%
+  );
+  --gradient-ember-glow: radial-gradient(
+    ellipse 70% 50% at 50% 100%,
+    rgb(122 22 32 / 0.28),
+    rgb(122 22 32 / 0) 70%
+  );
+
+  /* atmosphereOpacity */
+  --opacity-grain: 0.12;
+  --opacity-mote: 0.55;
+  --opacity-scrim: 0.92;
+
+  /* intensityTier */
+  --intensity-bg-0: #06060a;
+  --intensity-bg-1: #050509;
+  --intensity-bg-2: #040408;
+  --intensity-bg-3: #030306;
+  --intensity-bg-4: #020205;
+  --intensity-bg-5: #010103;
+  --distortion-0: 2;
+  --distortion-1: 4;
+  --distortion-2: 7;
+  --distortion-3: 11;
+  --distortion-4: 16;
+  --distortion-5: 22;
+  --fog-0: 0.18;
+  --fog-1: 0.24;
+  --fog-2: 0.3;
+  --fog-3: 0.36;
+  --fog-4: 0.42;
+  --fog-5: 0.48;
+  --dust-0: 24;
+  --dust-1: 36;
+  --dust-2: 52;
+  --dust-3: 72;
+  --dust-4: 96;
+  --dust-5: 124;
+  --tint-darken-0: 0;
+  --tint-darken-1: 0.25;
+  --tint-darken-2: 0.4;
+  --tint-darken-3: 0.55;
+  --tint-darken-4: 0.7;
+  --tint-darken-5: 0.85;
+}
+
+/*
+ * font. These reference the variables next/font writes on <html>. `inline`
+ * makes `font-display` and friends emit the full stack, so the next/font
+ * variable resolves on the element being styled, wherever the next/font class
+ * sits. `static` still emits --font-display, --font-body, and --font-utility
+ * for the base styles below.
+ */
+@theme static inline {
+  --font-display:
+    var(--font-imbue), Didot, "Bodoni MT", Georgia, "Times New Roman", serif;
+  --font-body:
+    var(--font-atkinson-next), "Atkinson Hyperlegible", system-ui, "Segoe UI",
+    Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-utility:
+    var(--font-atkinson-mono), ui-monospace, SFMono-Regular, Menlo, Consolas,
+    "Liberation Mono", monospace;
+}
+
+@layer base {
+  html,
+  body {
+    color-scheme: dark;
+    background-color: var(--color-abyss);
+    color: var(--color-bone);
+    font-family: var(--font-body);
+    overflow-x: clip;
+  }
+
+  :focus-visible {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+  }
+}
+
+/*
+ * Display-heading distortion (Req 9.7, 13.5). The id is
+ * DISTORTION_FILTER_ID in components/DistortionFilter.tsx. Only display-face
+ * headings carry this class. A missing filter element leaves the heading
+ * unfiltered and readable.
+ */
+@layer components {
+  .distort-heading {
+    filter: url(#mateklamar-distort-display);
+  }
+}
