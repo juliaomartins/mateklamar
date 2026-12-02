@@ -1,0 +1,767 @@
+# Implementation Plan: MATEKLAMAR Horror Experience
+
+## Overview
+
+This plan builds MATEKLAMAR bottom-up from the design: tooling and quality gates first, then the Kiro steering and hooks, the design-token foundation, and the pure domain core (reducer, store, catalog, copy, preference store, scare selection, flash-safety math), each proven by unit and property tests before any UI is written. Later tasks add the effect engines, presentational components, wiring, and end-to-end checks. The order follows the user's phases 5–10. Once `.kiro/hooks/on-task-quality.json` exists (task 2.2), every task status change runs `npm run typecheck` and `npm run test`, so every task from that point must finish with both passing. Code is TypeScript (strict); property tests use fast-check with at least 100 runs each.
+
+## Tasks
+
+- [x] 1. Tooling foundation
+  - **Risk:** hydration and `next build` under `cacheComponents` can fail when browser-only APIs run during prerender; 1.4 proves the baseline build before any feature code lands.
+  - [x] 1.1 Add dev dependencies, `@gsap/react`, and the package scripts
+    - Files: `package.json`, `package-lock.json`
+    - Install `@gsap/react` as a runtime dependency; runtime `dependencies` must be exactly `next`, `react`, `react-dom`, `gsap`, `@gsap/react`
+    - Install dev dependencies: `vitest`, `@vitejs/plugin-react`, `vite-tsconfig-paths`, `jsdom`, `@testing-library/react`, `@testing-library/dom`, `@testing-library/jest-dom`, `fast-check`, `prettier`, `@playwright/test`
+    - Add every script from design.md "package.json scripts": `typecheck`, `lint` (`eslint .`), `lint:file`, `format`, `format:file`, `format:check`, `test`, `test:e2e`, `check`, `measure-js` (`scripts/measure-js.mjs` is created by a later task)
+    - Done when: `npm ls @gsap/react fast-check vitest prettier` resolves all four and `package.json` lists all ten scripts
+    - _Requirements: 17.11, 21.4_
+    - _Skills: verification-before-completion_
+  - [x] 1.2 Exclude `.kiro`, `.claude`, and `.agents` from every tool
+    - Files: `tsconfig.json`, `eslint.config.mjs`, `.prettierignore` (new), `app/globals.css`
+    - `tsconfig.json`: replace `include` with the explicit list from design.md "File Structure" and add the three folders to `exclude`
+    - `eslint.config.mjs`: add `.kiro/**`, `.claude/**`, `.agents/**`, `e2e/**` to `globalIgnores`
+    - `.prettierignore`: `.kiro`, `.claude`, `.agents`, `.next`, `node_modules`
+    - `app/globals.css`: scope Tailwind v4 scanning with `@source "../app"; @source "../components"; @source "../lib";` plus `@source not` lines for the three folders
+    - Done when: `npm run typecheck`, `npm run lint`, and `npm run format:check` report zero files from the three folders
+    - _Requirements: 20.10, 21.7_
+    - _Skills: verification-before-completion_
+  - [x] 1.3 Add the Vitest configuration with a smoke test
+    - Files: `vitest.config.mts`, `vitest.setup.ts`, `lib/smoke.test.tsx`
+    - `vitest.config.mts`: `@vitejs/plugin-react`, `vite-tsconfig-paths`, `environment: 'jsdom'`, `setupFiles: ['./vitest.setup.ts']`, `exclude` adds `.kiro/**`, `.claude/**`, `.agents/**`, `e2e/**`; leave `passWithNoTests` unset
+    - `vitest.setup.ts`: import `@testing-library/jest-dom/vitest` and register RTL `cleanup` after each test
+    - Smoke test renders a trivial element with RTL and runs one `fc.assert` with `numRuns: 100`, proving jsdom, RTL, and fast-check all load
+    - Done when: `npm run test` exits 0 with exactly one passing test file
+    - _Requirements: 20.6, 20.10_
+    - _Skills: test-driven-development, verification-before-completion_
+  - [x] 1.4 Verify the quality gates and record measured results
+    - Files: `docs/manual-checks.md` (new, "Quality gate results" section)
+    - Run `npm run typecheck`, `npm run lint`, `npm run test`, and `npm run build`; fix any failure in source with no suppression comments or skipped tests
+    - Record for each gate the command, date, exit code, and key output (error count, test count, build route summary showing `/` prerendered)
+    - **Risk:** `cacheComponents` prerender errors surface only at `next build`; a failure here blocks every later task
+    - Done when: all four commands exit 0 and `docs/manual-checks.md` holds their recorded results
+    - _Requirements: 20.10, 20.11, 20.12_
+    - _Skills: verification-before-completion, test-driven-development_
+
+- [x] 2. Kiro configuration
+  - Depends on: Task 1 (hook commands call scripts from 1.1 and the suite from 1.3)
+  - [x] 2.1 Write the six steering documents
+    - Files: `.kiro/steering/product.md`, `.kiro/steering/tech.md`, `.kiro/steering/design-system.md`, `.kiro/steering/coding-standards.md`, `.kiro/steering/accessibility.md`, `.kiro/steering/testing.md`
+    - Use the exact top headings and front matter from the design.md "Steering documents" table; `tech.md` references `#[[file:.kiro/specs/mateklamar-horror-experience/design.md]]`
+    - State only facts from the Fixed engineering constraints: Next.js 16.4.6, React 19.3, TS strict, Tailwind 4 via the turbopack loader, `cacheComponents` + `partialPrefetching`, GSAP as sole animation engine, the Scroll_Gate rule, the single Audio_Manager
+    - Done when: all six files exist and each has the specified heading and front matter
+    - _Requirements: 21.1, 21.2_
+    - _Skills: frontend-design, web-design-guidelines, vercel-react-best-practices, test-driven-development_
+  - [x] 2.2 Create the two hook files
+    - Files: `.kiro/hooks/on-save-quality.json`, `.kiro/hooks/on-task-quality.json`
+    - Copy the v1 JSON from design.md "Hook definitions" exactly
+    - **Risk:** from this point every task status change runs `npm run typecheck` and `npm run test`; any red test left by a parallel task blocks the hook, so confirm both pass immediately before saving `on-task-quality.json`
+    - Done when: both files parse as JSON and match the design text, and `npm run typecheck` and `npm run test` exit 0
+    - _Requirements: 21.3, 21.4, 21.5, 21.6, 21.7_
+    - _Skills: verification-before-completion_
+  - [x] 2.3 Verify the save-hook matcher against a real PostFileSave event
+    - Files: `app/page.tsx` (saved without content change), `.kiro/hooks/on-save-quality.json` (only if a fix is needed), `docs/manual-checks.md`
+    - Save `app/page.tsx` and confirm both save hooks fired; if not, broaden the matcher until a save under `app/` fires them
+    - If Prettier or ESLint reports the literal `{{filePath}}`, change the commands to read the saved path from the hook's STDIN JSON
+    - **Risk:** the matcher and the `{{filePath}}` placeholder are unverified assumptions about the event payload on Windows
+    - Done when: `docs/manual-checks.md` records the date, the observed path format, which hooks fired, and the final matcher and commands
+    - _Requirements: 21.3, 21.6_
+    - _Skills: verification-before-completion, systematic-debugging_
+
+- [x] 3. Design system foundation
+  - Depends on: Task 1
+  - [x] 3.1 Create the Design_Tokens module and color helpers
+    - Files: `lib/design/tokens.ts`, `lib/design/color.ts`
+    - `tokens.ts`: every token from design.md "Design System" as typed `as const` constants: the 14 colors, font families with fallback stacks, type scale, space, radius, motion durations and eases, z layers, named atmosphere gradients, and per-level intensity tiers (background, distortion scale, fog opacity, dust density) for levels 0..5
+    - `color.ts`: pure `hexToHsl`, `relativeLuminance`, and `contrastRatio` (WCAG 2.2 formulas)
+    - Done when: `npm run typecheck` passes and both modules import nothing from React, DOM, or GSAP
+    - _Requirements: 13.1, 13.2, 13.10_
+    - _Skills: frontend-design, web-design-guidelines_
+  - [x] 3.2 Add the three fonts, metadata, and viewport to the root layout
+    - Files: `app/layout.tsx`, `app/layout.test.tsx`
+    - Load `Imbue`, `Atkinson_Hyperlegible_Next`, and `Atkinson_Hyperlegible_Mono` from `next/font/google` with `display: 'swap'`, `subsets: ['latin']`, and CSS variables; fallbacks come from the tokens
+    - Replace the "Create Next App" metadata: title contains "MATEKLAMAR"; description is 50–160 characters and contains "MATEKLAMAR"; `viewport` sets `themeColor` to the abyss token and `viewportFit: 'cover'`
+    - Test mocks `next/font/google` and asserts the metadata constraints
+    - **Risk:** `next/font` declarations must stay in a Server Component and read no browser API, or `cacheComponents` prerender fails
+    - Done when: the metadata test passes and `npm run build` exits 0
+    - _Requirements: 1.5, 13.3, 13.10_
+    - _Skills: frontend-design, web-design-guidelines, vercel-react-best-practices_
+  - [x] 3.3 Build `app/globals.css` with a Tailwind v4 `@theme` from the tokens
+    - Files: `app/globals.css`
+    - Keep the `@source` scoping from 1.2; declare an `@theme` block whose custom properties mirror every CSS-facing token in `lib/design/tokens.ts`, plus the root `overflow-x: clip` and abyss background
+    - Done when: `npm run build` exits 0 and the `@theme` block lists every color, font, motion, and z-layer token
+    - _Requirements: 13.1, 13.4, 13.8_
+    - _Skills: frontend-design, web-design-guidelines_
+  - [x] 3.4 Write the token-parity property test
+    - Files: `lib/design/tokens.parity.test.ts`
+    - **Property 17: Design tokens agree between TypeScript and CSS**; parse the `@theme` block of `app/globals.css` and draw tokens with `fc.constantFrom`, `numRuns: 100`
+    - Done when: the test passes and fails if any one `@theme` value is edited
+    - _Requirements: 13.1_
+    - _Skills: test-driven-development, frontend-design_
+  - [x] 3.5 Write the palette identity property test
+    - Files: `lib/design/palette.test.ts`
+    - **Property 15: Palette tokens obey the identity constraints**; `numRuns: 100` over the color tokens
+    - Done when: the test passes and exactly one token has HSL saturation above 70%
+    - _Requirements: 13.2_
+    - _Skills: test-driven-development, web-design-guidelines_
+  - [x] 3.6 Write the contrast-at-every-intensity property test
+    - Files: `lib/design/contrast.test.ts`
+    - **Property 16: Text contrast holds at every intensity level**; generate Intensity_Levels 0..N and text/background pairs, `numRuns: 100`
+    - Done when: the test passes with text ≥ 4.5:1 and focus/motif tokens ≥ 3:1 at every level
+    - _Requirements: 9.6, 13.9, 15.3_
+    - _Skills: test-driven-development, web-design-guidelines_
+
+- [ ] 4. Pure domain logic with tests
+  - Depends on: Task 1; runs in parallel with Tasks 2 and 3
+  - Every sub-task follows red-green-refactor: write the failing test first, then the implementation
+  - Domain modules import no React, DOM, GSAP, or audio code (design.md "Layer model"), so `gsap.utils` random/clamp helpers are not used here; the RNG is injected and clamping is plain TypeScript
+  - [x] 4.1 Implement the game reducer types and `transition` with the transition-table tests
+    - Files: `lib/game/types.ts`, `lib/game/transition.ts`, `lib/game/transition.test.ts`
+    - `Phase`, `GameState`, `GameEvent`, `createInitialState(total)`, and `transition(state, event)` exactly as the design.md transition table defines, including the descent-answer rule and all no-op cells
+    - Unit tests cover one example per table row plus representative no-op cells (answer while `scaring`, wrong index, `REPLAY` outside `complete`, duplicate `RETRY`/`EXIT`)
+    - Done when: every table row has a passing test and `transition` never mutates its input
+    - _Requirements: 2.10, 5.2, 5.3, 5.5, 5.6, 5.7, 5.9, 5.10, 5.11, 5.14, 6.2, 6.8, 7.5, 9.2, 11.3, 19.4, 19.5_
+    - _Skills: test-driven-development_
+  - [x] 4.2 Implement the external game store and selectors
+    - Files: `lib/game/store.ts`, `lib/game/selectors.ts`, `lib/game/store.test.ts`, `lib/game/imports.test.ts`, `components/hooks/useGameSelector.ts`
+    - `createGameStore(total)` with `getState`, `dispatch` (notifies only when the state identity changes), `subscribe`; pure selectors for phase, progress, intensity, and pending variant
+    - `useGameSelector` wraps `useSyncExternalStore` with the initial `entrance` state as the server snapshot; it lives in `components/hooks` because `lib/game` may not import React
+    - `imports.test.ts` asserts no file in `lib/game` imports React, DOM, GSAP, or audio modules
+    - Done when: a no-op event notifies zero subscribers and the import-graph test passes
+    - _Requirements: 17.4, 19.4, 19.7_
+    - _Skills: test-driven-development, vercel-react-best-practices_
+  - [x] 4.3 Write the gameplay invariant property test
+    - Files: `lib/game/testing/arbitraries.ts`, `lib/game/invariant.property.test.ts`
+    - `arbitraries.ts`: fast-check generators for Game_Event streams of 0–200 events and for reachable states
+    - **Property 1: Reducer soundness over arbitrary event streams**; `numRuns: 100` minimum
+    - Done when: the property passes and fails against a reducer mutated to skip one `solved` increment
+    - _Requirements: 5.9, 5.11, 7.5, 11.7, 19.5, 20.1_
+    - _Skills: test-driven-development_
+  - [x] 4.4 Write the answer-and-retry progression property test
+    - Files: `lib/game/progression.property.test.ts`
+    - **Property 3: Answer and retry progression**; reuse `lib/game/testing/arbitraries.ts`, `numRuns: 100` minimum
+    - Done when: the property passes for generated correct/incorrect/retry sequences
+    - _Requirements: 5.2, 5.3, 5.5, 5.13, 6.2, 6.4, 6.5, 6.8, 9.1, 20.2_
+    - _Skills: test-driven-development_
+  - [x] 4.5 Write the replay-reset property test
+    - Files: `lib/game/replay.property.test.ts`
+    - **Property 5: Reset transitions reach a clean initial Run**; generate reachable `complete` states and non-`complete` states, `numRuns: 100` minimum
+    - Done when: the property passes for both the reset case and the unchanged case
+    - _Requirements: 9.8, 10.6, 11.8, 18.2, 20.4_
+    - _Skills: test-driven-development_
+  - [x] 4.6 Create the Challenge_Catalog with its validation test
+    - Files: `lib/content/types.ts`, `lib/content/challenges.ts`, `lib/content/validateCatalog.ts`, `lib/content/challenges.test.ts`
+    - Types for `AnswerOption`, `Challenge`, and `ChallengePersonality` token unions; `options` typed as a 3- or 4-tuple so a wrong count fails `tsc`
+    - The five Challenges with the full text from design.md "Challenge_Catalog", plus pure `resolveAnswer(challenge, optionId)` and `validateCatalog(catalog)`
+    - Test asserts the real catalog has zero issues, `resolveAnswer` returns `'invalid'` for unknown ids, and one hand-built bad catalog per rule yields an issue naming the Challenge id and rule
+    - Done when: the test passes and every catalog string matches design.md verbatim
+    - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.8, 4.9, 4.10, 4.11, 5.11, 14.8, 19.8_
+    - _Skills: test-driven-development_
+  - [x] 4.7 Create the Brand_Copy_Module with the Tetum entry
+    - Files: `lib/content/copy.ts`, `lib/content/copy.test.ts`
+    - Every key and value from the design.md "Brand_Copy_Module contents" table, a `fillTemplate` helper for `{solved}`/`{total}`, and the single `tetum` entry with `verification: 'unverified'` and its `pendingNote`
+    - Test asserts exact values for the tagline, supporting line, and `progress` output, that the Tetum entry is `unverified`, and that no Challenge text contains the Tetum words "mate" or "klamar"
+    - Done when: the test passes
+    - _Requirements: 1.3, 1.4, 14.1, 14.2, 14.3, 14.4, 14.5, 14.8, 14.9_
+    - _Skills: test-driven-development_
+  - [x] 4.8 Implement the Sound_Preference store with an in-memory fallback
+    - Files: `lib/preference/store.ts`, `lib/preference/store.test.ts`
+    - `createPreferenceStore(getStorage)` per the design.md `PreferenceStore` interface: key `mateklamar.sound`, server snapshot `'unset'`, lazy memoized client read, only `enabled`/`disabled` ever written
+    - Unit tests: a missing or unrecognized stored value reads `unset`; a throwing `sessionStorage` falls back to memory with no thrown error
+    - Done when: the tests pass
+    - _Requirements: 12.9, 12.10, 12.11_
+    - _Skills: test-driven-development_
+  - [x] 4.9 Write the Sound_Preference round-trip property test
+    - Files: `lib/preference/store.property.test.ts`
+    - **Property 12: Sound_Preference persistence round-trips**; generate values and storage states with a fake storage, `numRuns: 100` minimum
+    - Done when: the property passes
+    - _Requirements: 12.9, 12.10, 20.5_
+    - _Skills: test-driven-development_
+  - [x] 4.10 Implement the luminance-track flash-safety checker
+    - Files: `lib/safety/luminance.ts`, `lib/safety/luminance.test.ts`
+    - `LuminanceKeyframe` type; pure `maxFlashesPerSecond(track)` (opposing changes ≥ 0.1 in any sliding 1 s window) and `maxRedFraction(track)`
+    - Unit tests: 3 flashes in a window passes, 4 fails, a 0.09 change is not a Flash, red fraction 0.25 passes and 0.26 fails
+    - **Risk:** photosensitivity safety for every scare depends on this math being correct
+    - Done when: the tests pass
+    - _Requirements: 7.14, 8.1, 8.2_
+    - _Skills: test-driven-development_
+  - [x] 4.11 Define the scare registry types and the pure `selectVariant`
+    - Files: `lib/scare/types.ts`, `lib/scare/registry.ts`, `lib/scare/select.ts`, `lib/scare/select.test.ts`
+    - `ScareContext`, `ScareVariant`, `ScareHandle`, and `Rng` per design.md; `registerScareVariant` and a read accessor over a module-level array; `FALLBACK_VARIANT_ID = 'the-dark'`
+    - `selectVariant(usable, lastId, rng)` draws uniformly, excludes `lastId` when at least 2 are usable, and returns the fallback when `usable` is empty
+    - Unit tests: empty set, single variant equal to `lastId`, fixed RNG values
+    - Done when: the tests pass
+    - _Requirements: 7.2, 7.7, 7.9, 7.12, 19.6_
+    - _Skills: test-driven-development_
+  - [x] 4.12 Write the `selectVariant` property test
+    - Files: `lib/scare/select.property.test.ts`
+    - **Property 6: Scare selection excludes the previous variant and falls back safely**; generate RNG streams and usable sets, `numRuns: 100` minimum
+    - Done when: the property passes
+    - _Requirements: 7.2, 7.7, 7.9, 7.12, 20.3_
+    - _Skills: test-driven-development_
+
+- [x] 5. Checkpoint: foundation
+  - Depends on: Tasks 1–4
+  - Run `npm run check` and `npm run build`; fix any failure in source with no suppression comments or skipped tests. Ensure all tests pass, ask the user if questions arise.
+  - Done when: `npm run check` and `npm run build` both exit 0
+
+- [x] 6. HorrorAudioManager
+  - Depends on: Task 1, 4.8 (the manager writes `disabled` through the preference store on failure and on mute)
+  - **Risk:** gesture-bound unlock; browsers reject an `AudioContext` created or resumed outside a User_Gesture, so `unlock()` must be called synchronously inside the click handler, never after an `await` or in an effect
+  - Every sub-task follows red-green-refactor against the fake context; `lib/audio` is the only module that creates audio contexts, nodes, or sound (design.md "Audio Architecture")
+  - [x] 6.1 Build the fake AudioContext and the manager core: factory, unlock, node graph, failure reporting
+    - Files: `lib/audio/types.ts`, `lib/audio/testing/fakeAudioContext.ts`, `lib/audio/HorrorAudioManager.ts`, `lib/audio/HorrorAudioManager.test.ts`
+    - `types.ts`: the `HorrorAudioManager` interface from design.md "API", the `AmbientLayerId` union, and an `AudioContextFactory` type
+    - `fakeAudioContext.ts`: a recording fake for `AudioContext`, gain, oscillator, biquad, buffer source, `DynamicsCompressorNode`, and `ConvolverNode`; it logs factory calls, node creation, `start`/`stop`, and every `AudioParam` ramp with its target time, and can be told to throw or to stay `suspended`
+    - `createHorrorAudioManager({ createContext, preferenceStore, onUnavailable })` returns the singleton; `unlock()` creates the context on first call and resumes it on later calls, then builds the node graph: per-layer gains → master gain → compressor/limiter → convolver with a code-generated impulse, plus the dry path to destination
+    - Failure: if the factory throws or the context does not reach `running` after `resume()`, set the preference to `disabled` and call `onUnavailable` once; a single voice that fails to start is skipped with no announcement and no preference change
+    - Unit tests: zero factory calls and zero nodes before `unlock()`; a second `unlock()` reuses the context; a throwing factory sets `disabled` and calls `onUnavailable` exactly once across repeated calls; a context stuck `suspended` does the same; one throwing voice leaves the others playing
+    - Done when: the tests pass and no file outside `lib/audio` references `AudioContext`
+    - _Requirements: 2.6, 2.13, 12.1, 12.2, 12.12, 12.17, 18.4_
+    - _Skills: test-driven-development, systematic-debugging_
+  - [x] 6.2 Write the procedural voices and the pure `suspensePlan`
+    - Files: `lib/audio/voices.ts`, `lib/audio/impulse.ts`, `lib/audio/suspensePlan.ts`, `lib/audio/voices.test.ts`
+    - `voices.ts`: one factory per layer from design.md "Layers": drone ambience, filtered-noise wind, formant-filtered whisper bursts, one stinger per variant id (`revenant-face`, `glitch-silhouette`, `rush-zoom`, `blackout-reveal`, `entity-whisper`, `the-dark`), `select` and `unlock` interaction ticks, and the final swell; each returns a handle with `stop()` and is marked `loop` or `one-shot`
+    - `impulse.ts`: exponentially decaying filtered-noise impulse buffer for the convolver
+    - `suspensePlan(level)`: pure, returns the suspense layer ids and gains for an Intensity_Level 0..N, adding or raising one layer per level
+    - Unit tests with the fake context: every variant id maps to a stinger; loop voices report `loop`; stingers, ticks, and the swell report `one-shot`; each voice's `stop()` stops every node it started
+    - Done when: the tests pass and `voices.ts` loads no audio file
+    - _Requirements: 9.4, 12.4, 12.6_
+    - _Skills: test-driven-development, systematic-debugging_
+  - [x] 6.3 Implement layer playback, mute/unmute, and page-visibility suspend/resume
+    - Files: `lib/audio/HorrorAudioManager.ts`, `lib/audio/HorrorAudioManager.lifecycle.test.ts`
+    - Wire the 6.2 voices into `startAmbience`, `setIntensity` (applies `suspensePlan`), `setPersonalityAmbient`, `playStinger`, `playTick`, `playFinalSwell`, and `stopAll`; while the preference is `disabled` or `unset`, every play call is a no-op
+    - `mute()`: ramp master gain to 0 within 100 ms and set the preference to `disabled`; `unmute(phase, intensity, personality)`: ramp back up and restart only the loop layers that phase and intensity call for
+    - `suspend()` within 100 ms of `document.hidden`; `resume(...)` restarts loop layers within 500 ms; one-shots requested while hidden or muted are dropped, never queued
+    - Unit tests with the fake context: mute schedules the master ramp to reach 0 at ≤ 100 ms and writes `disabled`; unmute in `challenge` at intensity 2 restarts ambience, wind, whispers, and the level-2 suspense layers, and in `entrance` restarts none; no stinger, tick, or swell replays after unmute or resume; `stopAll` stops every live node
+    - Done when: the tests pass
+    - _Requirements: 7.11, 8.6, 11.4, 12.3, 12.5, 12.7, 12.8, 12.14, 12.16_
+    - _Skills: test-driven-development, systematic-debugging_
+  - [x] 6.4 Write the suspense-growth property test
+    - Files: `lib/audio/suspensePlan.property.test.ts`
+    - **Property 14: Suspense audio grows with intensity**; generate adjacent levels k, k+1 with 0 ≤ k < N, `numRuns: 100` minimum
+    - Done when: the property passes and fails against a `suspensePlan` edited to repeat one level
+    - _Requirements: 9.4_
+    - _Skills: test-driven-development_
+  - [x] 6.5 Write the silence-until-gesture property test
+    - Files: `lib/audio/silence.property.test.ts`
+    - **Property 13: Audio stays silent until enabled after a gesture**; generate sequences of manager calls and lifecycle calls with and without an enabling `unlock()`, using the fake context, `numRuns: 100` minimum
+    - Done when: the property passes: zero factory calls and zero started nodes with no gesture, and exactly one factory call per Run after one
+    - _Requirements: 2.12, 12.2, 12.3_
+    - _Skills: test-driven-development_
+
+- [ ] 7. Core components
+  - Depends on: Tasks 3, 4, 6
+  - **Risk:** hydration under `cacheComponents`: no `sessionStorage`, `matchMedia`, `AudioContext`, `Math.random`, `Date.now`, `new Date`, or `crypto.randomUUID` in any component body or render-time module scope; only in effects and handlers
+  - **Risk:** Scroll_Gate combined with `ScrollTrigger.refresh()`: triggers measured before an unlock point at stale positions until refresh runs on the next frame
+  - **Risk:** focus management: focus must follow the design.md "Focus map per phase" and never fall to `document.body`
+  - Every component reads copy from `lib/content/copy.ts` and Challenges from `lib/content/challenges.ts`, never inline; GSAP work runs in `useGSAP` with a scoped ref so unmount reverts every tween and ScrollTrigger; each sub-task has an RTL test written first
+  - [x] 7.1 Create the ExperienceController and the HorrorLanding root
+    - Files: `lib/controller/ExperienceController.ts`, `lib/controller/ExperienceController.test.ts`, `components/ExperienceContext.tsx`, `components/HorrorLanding.tsx`, `components/HorrorLanding.test.tsx`
+    - `ExperienceController` subscribes to the game store and turns each transition into side effects: audio cues through the 6.x manager, focus moves per the "Focus map per phase", and live-region messages; it exposes gesture handlers (`enableSound`, `disableSound`, `start`, `select`, `retry`, `toggleMute`, `exit`, `returnToEntrance`, `replay`) that call `audio.unlock()` synchronously before any dispatch
+    - `HorrorLanding` (`'use client'`) creates the stores and controller once, provides them through `ExperienceContext`, calls `gsap.registerPlugin(ScrollTrigger, ScrollToPlugin, useGSAP)` once, and owns the `prefers-reduced-motion` and `visibilitychange` listeners in effects
+    - Controller unit tests with a fake audio manager and fake focus target: `START` with `enabled` calls `startAmbience`; `ANSWER_CORRECT` plays the `unlock` tick and posts `live.correct`; `EXIT` calls `stopAll` and posts `live.exited`; hidden then visible calls `suspend` then `resume`
+    - RTL test: server render through `renderToString` matches the first client render (no hydration warning) and no browser API is read during render
+    - Done when: both tests pass
+    - _Requirements: 2.6, 12.2, 12.14, 15.7, 15.13, 17.8, 19.1, 19.2_
+    - _Skills: gsap-react, gsap-frameworks, vercel-react-best-practices, test-driven-development_
+  - [x] 7.2 Build LiveRegion
+    - Files: `components/LiveRegion.tsx`, `components/LiveRegion.test.tsx`
+    - One visually hidden container with an `aria-live="polite"` region and an `aria-live="assertive"` region; props `{ politeMessage: string; assertiveMessage: string }`
+    - RTL test: both regions exist with the right `aria-live` values; a repeated identical message is re-announced only when the controller posts it again
+    - Done when: the test passes
+    - _Requirements: 2.13, 10.10, 11.6, 15.7, 15.8_
+    - _Skills: web-design-guidelines, test-driven-development_
+  - [x] 7.3 Build HauntedEntrance and SoundPermission
+    - Files: `components/HauntedEntrance.tsx`, `components/SoundPermission.tsx`, `components/hooks/useSoundPreference.ts`, `components/HauntedEntrance.test.tsx`, `components/SoundPermission.test.tsx`
+    - `useSoundPreference` wraps the preference store in `useSyncExternalStore` with server snapshot `'unset'`, so a stored `enabled`/`disabled` restores after hydration with no mismatch
+    - `HauntedEntrance` renders the only `<h1>` (wordmark), tagline, supporting line, Content_Warning, Fiction_Notice, and `SoundPermission`; `SoundPermission` shows ENABLE SOUND / CONTINUE WITHOUT SOUND while `unset`, then the START control
+    - The ENABLE SOUND click handler calls the controller's `enableSound`, which runs `audio.unlock()` synchronously in the same handler; after either choice, focus moves to START within 600 ms
+    - RTL tests: one `<h1>`; copy matches `copy.ts`; with stored `enabled` the choices are skipped and START shows; clicking ENABLE SOUND calls the unlock spy before the handler returns; focus lands on START; every control is a native `<button>`
+    - Done when: the tests pass
+    - _Requirements: 1.3, 1.4, 1.9, 2.1, 2.2, 2.4, 2.5, 2.6, 2.7, 2.8, 2.9, 12.2, 12.9, 12.10, 14.6_
+    - _Skills: vercel-react-best-practices, frontend-design, web-design-guidelines, test-driven-development_
+  - [x] 7.4 Build DescentSection with ScrollIndicator, the START scroll, and the midpoint trigger
+    - Files: `components/DescentSection.tsx`, `components/ScrollIndicator.tsx`, `lib/motion/scroll.ts`, `components/DescentSection.test.tsx`, `lib/motion/scroll.test.ts`
+    - `lib/motion/scroll.ts`: `scrollToSection(target, reducedMotion)` uses `gsap.to(window, { scrollTo: { y: target }, autoKill: true })` completing within 2000 ms, or an instant `window.scrollTo` under reduced motion; this is one of the only two automatic scrolls
+    - `DescentSection` shows the two descent lines and `ScrollIndicator`; its entrance transition lasts 800–2000 ms, or ≤ 200 ms opacity-only under reduced motion via `gsap.matchMedia()`
+    - A ScrollTrigger on the first ChallengeSection with `start: 'top center'` and `once: true` dispatches `REACH_FIRST_CHALLENGE`
+    - Tests (GSAP and ScrollTrigger mocked): `scrollToSection` calls `gsap.to` with `scrollTo` and `autoKill: true` in full motion and `window.scrollTo` with no tween in reduced motion; the trigger is created with `start: 'top center'` and `once: true` and its `onEnter` dispatches once; `ScrollIndicator` is `aria-hidden`
+    - Done when: the tests pass
+    - _Requirements: 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.8, 3.9_
+    - _Skills: gsap-scrolltrigger, gsap-plugins, gsap-core, gsap-react, gsap-frameworks, test-driven-development_
+  - [x] 7.5 Build ChallengeSection and MultipleChoice
+    - Files: `components/ChallengeSection.tsx`, `components/MultipleChoice.tsx`, `components/ChallengeSection.test.tsx`, `components/MultipleChoice.test.tsx`
+    - `ChallengeSection` renders title, scenario, question, and `MultipleChoice`; the heading has `tabindex="-1"` and takes `headingRef`; personality changes palette, heading treatment, and entrance only, and scenario, question, and option text stay undistorted
+    - `MultipleChoice` renders one `role="group"` whose accessible name includes the question, with one native `<button>` per Answer_Option; correct/incorrect state shows a text marker plus an icon, never color alone
+    - RTL tests: the group's accessible name contains the question; 3 or 4 buttons, each one Tab stop; the selected-incorrect option shows marker text; only the heading carries distortion classes; buttons are disabled while `disabled`
+    - Done when: the tests pass
+    - _Requirements: 4.7, 5.1, 9.5, 9.7, 12.13, 15.2_
+    - _Skills: frontend-design, web-design-guidelines, gsap-react, test-driven-development_
+  - [x] 7.6 Implement the Scroll_Gate in ScrollExperience
+    - Files: `lib/game/sections.ts`, `components/ScrollExperience.tsx`, `components/ScrollExperience.test.tsx`
+    - `deriveSections(state)`: pure, returns the ordered section ids from design.md "Scroll_Gate rendering rule"; lives in `lib/game` and imports no React
+    - `ScrollExperience` renders only the derived sections, then an inert `aria-hidden` sealed-passage terminator in every phase except `complete`; locked sections are absent from the DOM
+    - After `solved` increases, call `ScrollTrigger.refresh()` on the next animation frame and focus the new section heading with `focus({ preventScroll: true })`
+    - RTL tests: in `descent` exactly one ChallengeSection exists and the sealed passage follows it; after a correct answer the next ChallengeSection appears, `ScrollTrigger.refresh` is called once on the next frame, focus is on the new heading, and `window.scrollY` is unchanged
+    - Done when: the tests pass
+    - _Requirements: 1.2, 2.11, 3.7, 5.4, 5.8, 15.6, 15.11_
+    - _Skills: gsap-scrolltrigger, gsap-react, vercel-react-best-practices, test-driven-development_
+  - [x] 7.7 Write the Scroll_Gate derivation property test
+    - Files: `lib/game/sections.property.test.ts`
+    - **Property 10: Scroll_Gate derivation is ordered, unique, catalog-driven, and locks the rest**; generate catalogs of size 4 or 5 and reachable states with `lib/game/testing/arbitraries.ts`, `numRuns: 100` minimum
+    - Done when: the property passes
+    - _Requirements: 1.2, 2.11, 3.7, 4.11, 5.8, 15.11, 19.7_
+    - _Skills: test-driven-development_
+  - [x] 7.8 Build ProgressIndicator
+    - Files: `components/ProgressIndicator.tsx`, `components/ProgressIndicator.test.tsx`
+    - "solved X of N" text from `fillTemplate` plus an `aria-hidden` tais-inspired glyph row in the utility face
+    - RTL test: text reads the filled `progress` copy for several `(solved, total)` pairs and the glyph row has N glyphs with X filled
+    - Done when: the test passes
+    - _Requirements: 5.12_
+    - _Skills: frontend-design, test-driven-development_
+  - [x] 7.9 Build ControlBar with custom SVG icons, and ExitState
+    - Files: `components/ControlBar.tsx`, `components/icons/SoundOnIcon.tsx`, `components/icons/SoundOffIcon.tsx`, `components/icons/ExitIcon.tsx`, `components/ExitState.tsx`, `components/ControlBar.test.tsx`, `components/ExitState.test.tsx`
+    - `ControlBar`: fixed, inside safe-area insets, above the overlay z layer; holds `ProgressIndicator`, the Mute_Control, and the Exit_Control as native buttons with inline `aria-hidden` SVG icons (no `lucide-react`); the Mute_Control's accessible name states the action and current sound state, with no `aria-pressed`
+    - `ExitState`: calm, silent, flash-free screen with the return control
+    - RTL tests: both controls have non-empty accessible names; the mute name changes with the preference; no `aria-pressed`; Exit calls `onExit`; ExitState's return control calls `onReturn`
+    - Done when: the tests pass
+    - _Requirements: 11.1, 11.5, 11.6, 12.7, 12.15, 15.9, 16.4_
+    - _Skills: frontend-design, web-design-guidelines, test-driven-development_
+  - [x] 7.10 Mount the components in HorrorLanding and test the flow
+    - Files: `components/HorrorLanding.tsx`, `components/HorrorLanding.flow.test.tsx`, `app/page.tsx`
+    - Render `ScrollExperience`, `ControlBar`, `LiveRegion`, and `ExitState` from store selectors and controller handlers; in `exited` render only `ExitState` and the ControlBar per the Scroll_Gate rule
+    - Replace the create-next-app starter content in `app/page.tsx` with a Server Component that renders the static entrance shell and mounts `<HorrorLanding />` per design.md "Rendering and hydration"; delete `public/next.svg`, `public/vercel.svg`, `public/file.svg`, `public/globe.svg`, and `public/window.svg` if they exist and nothing references them
+    - RTL flow test: choose sound → START → dispatch `REACH_FIRST_CHALLENGE` → correct answer unlocks the next section and posts the polite message → Exit unmounts every section, reverts every ScrollTrigger, calls `stopAll`, and focuses the return control → return focuses START with the preference kept
+    - Done when: the test passes and `npm run build` exits 0 with `/` rendering the MATEKLAMAR entrance instead of the starter page
+    - _Requirements: 1.7, 1.8, 11.4, 11.6, 11.9, 15.5, 15.13, 17.8_
+    - _Skills: gsap-react, gsap-frameworks, vercel-react-best-practices, test-driven-development_
+
+- [ ] 8. Jump-scare engine
+  - Depends on: 4.10, 4.11, Tasks 6 and 7
+  - **Risk:** flash safety: every variant's animation must derive its opacity and filter keyframes from its declared luminance track, or the Property 7 proof does not bind the real animation
+  - **Risk:** focus management: focus moves to the overlay container, then to retry, then back to the first Answer_Option; everything outside the overlay and ControlBar is `inert` while open
+  - All art is original inline SVG or canvas drawn in code; variants animate only `transform`, `opacity`, and `filter`; `gsap.utils` (`random`, `clamp`, `mapRange`) is used inside variant animation code, never in `lib/game`
+  - [x] 8.1 Build JumpScareOverlay
+    - Files: `components/JumpScareOverlay.tsx`, `components/JumpScareOverlay.test.tsx`
+    - Full-viewport `role="dialog"` with `aria-modal="true"` and a non-empty accessible name; art container is `aria-hidden`; on open, set `inert` on every top-level sibling except the overlay and ControlBar and focus the container; when `retryVisible` turns true, show the retry button within 100 ms and focus it
+    - Retry fires on click, Enter, Space, and Escape; Escape is ignored until retry is visible; a second activation after the first is ignored
+    - RTL tests: dialog semantics; `inert` set on siblings and removed on close; focus on container then retry; Escape before retry does nothing; double click calls `onRetry` once
+    - Done when: the tests pass
+    - _Requirements: 6.1, 6.2, 6.6, 6.8, 6.9, 7.10, 8.5, 11.2, 15.4, 15.10, 15.12, 16.8_
+    - _Skills: frontend-design, gsap-react, test-driven-development_
+  - [x] 8.2 Build the JumpScareEngine host with preload, timeout, watchdog, and error boundary
+    - Files: `lib/scare/engine.ts`, `lib/scare/watchdog.ts`, `components/JumpScareEngine.tsx`, `lib/scare/engine.test.ts`, `components/JumpScareEngine.test.tsx`
+    - `engine.ts`: schedules every variant's `prepare()` in `requestIdleCallback` (fallback `setTimeout`), marks a variant failed if not ready within 10 s, tracks variants that threw this Run, and exposes `usableIds()` for `selectVariant`
+    - `JumpScareEngine`: while `active`, mounts `JumpScareOverlay`, calls `variant.play(ctx)` with `requestCue` routed to `playStinger` only when sound is enabled, and starts a 5000 ms watchdog that stops the scare and shows retry; a `catchError` boundary around the variant stops it, marks it unusable, and shows retry within 1000 ms; `EXIT` calls `handle.stop()` and unmounts within 200 ms
+    - Tests (fake timers, stub variants): a `prepare()` pending past 10 s is excluded; a variant that never ends shows retry at 5000 ms and has `stop()` called; a throwing variant shows retry within 1000 ms and is excluded next time; with sound off, zero cues are requested and timing is unchanged
+    - Done when: the tests pass
+    - _Requirements: 7.3, 7.8, 7.9, 7.11, 7.13, 8.7, 11.4, 18.6, 18.7_
+    - _Skills: gsap-react, gsap-performance, test-driven-development_
+  - [x] 8.3 Write the shared variant toolkit
+    - Files: `lib/scare/variants/toolkit.ts`, `lib/scare/variants/toolkit.test.ts`
+    - `buildScareTimeline(root, track, opts)`: creates a `gsap.matchMedia()` context with a full-motion branch and a `(prefers-reduced-motion: reduce)` opacity-only branch chosen at `play()` time, derives opacity/filter keyframes from the luminance track, and calls `requestCue` from the timeline's first `onUpdate` tick
+    - `scaleByIntensity(level, total, min, max)` with `gsap.utils.mapRange` and `gsap.utils.clamp`; `clampTrack(track)` enforces ≥ 334 ms between opposing keyframes and red fraction ≤ 0.25
+    - Unit tests: `requestCue` fires exactly once on the first tick; `clampTrack` output passes `maxFlashesPerSecond ≤ 3` and `maxRedFraction ≤ 0.25`; `scaleByIntensity` is non-decreasing and stays within `[min, max]`
+    - Done when: the tests pass
+    - _Requirements: 7.14, 8.1, 8.2, 8.3, 8.9, 9.10, 12.6_
+    - _Skills: gsap-timeline, gsap-core, gsap-utils, gsap-performance, test-driven-development_
+  - [x] 8.4 Implement the `revenant-face` variant
+    - Files: `lib/scare/variants/revenant-face.ts`, `lib/scare/variants/revenant-face.test.ts`
+    - Layered inline SVG face in bone and ash on abyss, fragments drifting inward, `scale` 0.92→1.08, crimson-lit `filter` vignette, eyes opening as two mask reveals; intensity scales main-sequence duration and eye-glow gain; declares `luminanceTrack`, exports its scaled parameter, and calls `registerScareVariant`
+    - Unit test: `play()` into a jsdom root builds SVG with `aria-hidden`, calls `onMainSequenceEnd` once, and `stop()` kills the timeline
+    - Done when: the test passes
+    - _Requirements: 7.1, 7.4, 9.10, 13.4_
+    - _Skills: gsap-timeline, gsap-core, gsap-utils, frontend-design, test-driven-development_
+  - [x] 8.5 Implement the `glitch-silhouette` variant
+    - Files: `lib/scare/variants/glitch-silhouette.ts`, `lib/scare/variants/glitch-silhouette.test.ts`
+    - Canvas slice offsets and a three-silhouette channel split converging into one crouched silhouette, drawn on one `gsap.ticker` callback; bounded displacement; intensity scales distortion amount; declares `luminanceTrack`, exports its scaled parameter, and registers
+    - Unit test: same contract as 8.4, plus the ticker callback is removed on `stop()`
+    - Done when: the test passes
+    - _Requirements: 7.1, 7.4, 9.10, 13.4_
+    - _Skills: gsap-timeline, gsap-core, gsap-utils, gsap-performance, frontend-design, test-driven-development_
+  - [x] 8.6 Implement the `rush-zoom` variant
+    - Files: `lib/scare/variants/rush-zoom.ts`, `lib/scare/variants/rush-zoom.test.ts`
+    - SVG silhouette rushing from far to near with transform-only, eased `scale` to avoid a strobe; intensity scales stinger gain and zoom distance; declares `luminanceTrack`, exports its scaled parameter, and registers
+    - Unit test: same contract as 8.4
+    - Done when: the test passes
+    - _Requirements: 7.1, 7.4, 9.10, 13.4_
+    - _Skills: gsap-timeline, gsap-core, gsap-utils, frontend-design, test-driven-development_
+  - [x] 8.7 Implement the `blackout-reveal` variant
+    - Files: `lib/scare/variants/blackout-reveal.ts`, `lib/scare/variants/blackout-reveal.test.ts`
+    - Near-black hold, then an opacity-only cross-fade to a static face-and-hands SVG composition; intensity scales hold duration; declares `luminanceTrack`, exports its scaled parameter, and registers
+    - Unit test: same contract as 8.4
+    - Done when: the test passes
+    - _Requirements: 7.1, 7.4, 9.10, 13.4_
+    - _Skills: gsap-timeline, gsap-core, gsap-utils, frontend-design, test-driven-development_
+  - [x] 8.8 Implement the `entity-whisper` variant
+    - Files: `lib/scare/variants/entity-whisper.ts`, `lib/scare/variants/entity-whisper.test.ts`
+    - Gaunt SVG entity fading up from fog with a subtle `y` float, the whisper cue synced on the first tick; intensity scales whisper layering and duration; declares `luminanceTrack`, exports its scaled parameter, and registers
+    - Unit test: same contract as 8.4
+    - Done when: the test passes
+    - _Requirements: 7.1, 7.4, 9.10, 13.4_
+    - _Skills: gsap-timeline, gsap-core, gsap-utils, frontend-design, test-driven-development_
+  - [x] 8.9 Implement the asset-free fallback `the-dark`
+    - Files: `lib/scare/variants/the-dark.ts`, `lib/scare/variants/the-dark.test.ts`
+    - Abyss fill and one bone-colored SVG sigil drawn with `stroke-dashoffset`; `prepare()` resolves immediately; the low scrape cue plays only when sound is on; lasts a full main-sequence length for the current mode, then ends with retry; declares `luminanceTrack`, exports its scaled parameter, and registers under `FALLBACK_VARIANT_ID`
+    - Unit test: `assetsReady` is true before any `prepare()` call, and `play()` with an empty usable set ends in `onMainSequenceEnd`
+    - Done when: the test passes
+    - _Requirements: 7.4, 7.12, 9.10_
+    - _Skills: gsap-timeline, gsap-core, frontend-design, test-driven-development_
+  - [x] 8.10 Register the variants and mount the engine in HorrorLanding
+    - Files: `lib/scare/variants/index.ts`, `components/HorrorLanding.tsx`
+    - `index.ts` imports the six variant modules so each self-registers; `HorrorLanding` imports it and renders `JumpScareEngine` from the `scaring` phase, `pendingVariantId`, intensity, motion mode, and sound state; the controller's `select` resolves `usableIds()` and an effect-time RNG through `selectVariant` before dispatching `ANSWER_INCORRECT`
+    - Done when: `npm run typecheck` passes and the registry holds exactly the six design.md variant ids
+    - _Requirements: 7.2, 7.6, 19.6_
+    - _Skills: gsap-react, vercel-react-best-practices, test-driven-development_
+  - [x] 8.11 Write the flash-safety property test
+    - Files: `lib/scare/flashSafety.property.test.ts`
+    - **Property 7: Every scare is flash-safe at every intensity and mode**; generate every registered variant (including `the-dark`), every Intensity_Level 0..N, and both motion modes, run each track through `maxFlashesPerSecond` and `maxRedFraction`, and inspect each reduced-motion timeline for a 300–1000 ms reveal with no `x`, `y`, `scale`, or `rotation` tweens, `numRuns: 100` minimum
+    - Done when: the property passes and fails against a track edited to add a fourth flash inside one second
+    - _Requirements: 7.14, 8.1, 8.2, 8.3, 10.3_
+    - _Skills: test-driven-development, gsap-timeline_
+  - [x] 8.12 Write the intensity-scaling property test
+    - Files: `lib/scare/intensityScaling.property.test.ts`
+    - **Property 9: Scare intensity scaling is monotonic and strictly grows**; generate variants and level pairs over 0..N in both motion modes, `numRuns: 100` minimum
+    - Done when: the property passes
+    - _Requirements: 7.4, 9.10_
+    - _Skills: test-driven-development, gsap-utils_
+  - [x] 8.13 Test the scare flow end to end in RTL
+    - Files: `components/JumpScare.flow.test.tsx`
+    - Retry flow: a wrong answer opens the overlay, the polite/assertive message posts once, retry closes the overlay within 500 ms, scare audio stops, and focus returns to the first Answer_Option within 100 ms
+    - Watchdog fallback: a stub variant that never ends shows retry at 5000 ms
+    - No double trigger: a second wrong click while `scaring` mounts no second overlay and calls `play()` once
+    - Scare onset timing: with fake timers, the overlay mounts and `play()` is called within 150 ms of the wrong-answer click
+    - Done when: the test passes and `npm run check` exits 0
+    - _Requirements: 6.1, 6.2, 6.3, 6.7, 7.3, 7.5, 15.5, 15.8, 18.7_
+    - _Skills: test-driven-development, gsap-react_
+
+- [x] 9. Checkpoint: core experience
+  - Depends on: Tasks 5–8
+  - Files: `docs/manual-checks.md` ("Smoke run: core experience" section)
+  - Run `npm run check` and `npm run build`; fix any failure in source with no suppression comments or skipped tests. Ensure all tests pass, ask the user if questions arise.
+  - Start `next start` as a background process (never in a blocking shell) against the fresh build, open `/` in a Chromium-based browser, and walk the smoke run: entrance → sound choice → START → first challenge → wrong answer → scare → retry; stop the server process afterwards
+  - Record in `docs/manual-checks.md` the date, browser and version, the sound choice used, pass/fail for each of the six steps, and any console errors seen
+  - **Risk:** `next start` is long-running; leaving it attached to a foreground shell blocks the agent, and a stale server from a previous build serves outdated code
+  - Done when: `npm run check` and `npm run build` both exit 0 and `docs/manual-checks.md` records all six smoke steps as passed
+  - _Requirements: 18.8, 20.9, 20.10, 20.11, 20.12_
+  - _Skills: verification-before-completion_
+
+- [ ] 10. Atmosphere, intensity, and per-Challenge personalities
+  - Depends on: Tasks 3 and 7
+  - **Risk:** performance and frame budget: the fixed atmosphere layers, the dust canvas, and the heading SVG filter run on every scroll frame; Req 17.14 allows at most 5% of frames over 33.4 ms, so animate only `transform`, `opacity`, and `filter` plus canvas drawing, use one `gsap.ticker` callback for all motes, set `will-change: transform` only on layers that animate, bound the SVG filter region to the heading box, and pause every layer that is off-screen or in a hidden tab
+  - All tier values come from the per-level intensity tiers in `lib/design/tokens.ts`; no component or helper writes a color, duration, ease, opacity, or z literal (Req 13.4)
+  - [x] 10.1 Implement the intensity mapping
+    - Files: `lib/motion/intensity.ts`, `lib/motion/intensity.test.ts`
+    - `resolveIntensityTier(level, total)`: maps Intensity_Level 0..N onto the authored token tiers 0..5 with `gsap.utils.mapRange` and `gsap.utils.clamp`, rounding to a tier index, and returns that tier's background, display-heading SVG displacement scale, fog opacity, and dust density exactly as authored (design.md "Intensity mapping")
+    - The tier is applied once per level as a token swap, never tweened continuously
+    - Unit test, exhaustive over N ∈ {4, 5} and every level 0..N: each step up gives strictly lower background relative luminance (via `relativeLuminance` from `lib/design/color.ts`), a strictly higher displacement scale, and strictly higher fog opacity and dust density; level 0 returns the level-0 tier; every returned value appears in `tokens.ts`
+    - Done when: the test passes
+    - _Requirements: 9.3, 9.7, 9.8, 13.1_
+    - _Skills: gsap-utils, gsap-core, test-driven-development_
+  - [x] 10.2 Build the Atmosphere layers with off-screen and hidden-tab pausing
+    - Files: `components/Atmosphere.tsx`, `lib/motion/dust.ts`, `lib/motion/pauseWhenHidden.ts`, `components/Atmosphere.test.tsx`
+    - `Atmosphere` props per design.md: `{ intensity: number; reducedMotion: boolean; personality: ChallengePersonality | null }`; four fixed, `aria-hidden` layers with no focusable children at their own z tokens:
+      - Vignette: the named radial atmosphere-gradient token
+      - Film grain: an SVG `feTurbulence` noise baked to a data-URI texture, tiled, at opacity ≤ 0.15
+      - Fog: two or three blurred blobs drifting by `x`/`y`/`scale` only, opacity set from the current tier
+      - Dust: one `<canvas>` drawn by a single `gsap.ticker` callback in `lib/motion/dust.ts`, mote count from the tier's dust density
+    - Background tint comes from the current personality's palette token, or the abyss token when `personality` is `null`, darkened by the tier
+    - `lib/motion/pauseWhenHidden.ts`: one IntersectionObserver pauses any layer with zero intersecting pixels (fog timelines paused, ticker callback removed) and a `visibilitychange` listener pauses every layer while `document.hidden`; both resume from the paused position
+    - Under reduced motion, fog and dust render at the tier's static opacity and density with no timeline and no ticker callback
+    - All GSAP work runs in `useGSAP` with a scope ref
+    - RTL tests (GSAP mocked): every layer is `aria-hidden` with no focusable descendant; the grain opacity is ≤ 0.15; fog tweens touch only `x`, `y`, `scale`, and `opacity`; a level change swaps the fog opacity and dust density once with no continuous tween; reduced motion registers zero ticker callbacks and zero fog timelines
+    - Done when: the tests pass
+    - _Requirements: 2.3, 2.14, 9.3, 9.6, 9.9, 13.5, 15.10, 17.5, 17.6, 17.7, 17.14_
+    - _Skills: gsap-performance, gsap-core, gsap-utils, gsap-react, frontend-design, vercel-react-best-practices, test-driven-development_
+  - [x] 10.3 Build the display-heading distortion filter
+    - Files: `components/DistortionFilter.tsx`, `components/DistortionFilter.test.tsx`
+    - One `aria-hidden` inline `<svg>` holding a `<filter>` with `feTurbulence` and `feDisplacementMap`; the `scale` attribute is set once per level from the 10.1 tier times the current personality's distortion profile (low slow warp, horizontal shear jitter, vertical stretch, heavy displacement, max displacement), and is never animated
+    - In full motion, a personality profile may drift the turbulence `baseFrequency` through one timeline that pauses with the 10.2 pause controller; under reduced motion the filter is a single static displacement with no timeline
+    - The filter is applied through one class used only on display-face headings; scenario text, questions, Answer_Options, and controls never receive it
+    - RTL tests: `scale` matches the tier and profile for each level and personality; a level change writes `scale` exactly once; reduced motion creates no timeline; the filter class appears only on display headings
+    - Done when: the tests pass
+    - _Requirements: 4.7, 9.3, 9.7, 9.9, 13.5, 15.10_
+    - _Skills: gsap-core, gsap-performance, gsap-react, frontend-design, test-driven-development_
+  - [-] 10.4 Apply each Challenge_Personality to its section
+    - Files: `lib/motion/personality.ts`, `lib/motion/personality.test.ts`, `components/ChallengeSection.tsx`, `lib/controller/ExperienceController.ts`, `lib/controller/ExperienceController.personality.test.ts`
+    - `lib/motion/personality.ts`: one entrance builder per transition token from design.md "Per-Challenge personalities": doors-part wipe (opacity + scale), lateral parallax drift, slow push-in zoom (scale ≤ 1.15), hard cut + grain surge, iris reveal (opacity); each lasts 100–2000 ms from the motion tokens and keeps scale within 0.9–1.15
+    - `ChallengeSection`: applies the palette tint token as the section background and the 10.3 distortion profile to the title only; inside `useGSAP`, a `gsap.matchMedia()` context builds the entrance as a ScrollTrigger-driven reveal in full motion and an opacity-only fade with zero `x`, `y`, `scale`, or `rotation` change under `(prefers-reduced-motion: reduce)`
+    - Content stays visible by default in CSS; the hidden start state is applied only when the reveal is built
+    - `ExperienceController`: when a Challenge becomes current (descent → challenge, a correct answer, replay), call `audio.setPersonalityAmbient(challenge.personality.ambientLayer)` and `audio.setIntensity(level)`; the manager already no-ops while sound is not `enabled`
+    - Tests: every builder stays within 100–2000 ms and the 0.9–1.15 scale band; each reduced-motion builder tweens only `opacity`; `ChallengeSection` registers exactly one ScrollTrigger per section; the controller calls `setPersonalityAmbient` with the current Challenge's ambient layer on each of the three transitions
+    - Done when: the tests pass
+    - _Requirements: 4.5, 4.7, 8.4, 9.4, 9.5, 9.7, 9.9, 13.6, 17.5_
+    - _Skills: gsap-scrolltrigger, gsap-core, gsap-react, frontend-design, test-driven-development_
+  - [~] 10.5 Mount Atmosphere and DistortionFilter in HorrorLanding
+    - Files: `components/HorrorLanding.tsx`
+    - Render `Atmosphere` and `DistortionFilter` behind `ScrollExperience`, fed by the intensity selector, the reduced-motion state, and the current Challenge's personality; unmount both in `exited` so no atmosphere effect runs there
+    - Replay and return-to-entrance restore the level-0 tier because the tier derives from the store's `intensity`
+    - Done when: `npm run typecheck` and `npm run test` exit 0 and `npm run build` exits 0
+    - _Requirements: 9.3, 9.8, 11.4, 13.5_
+    - _Skills: gsap-react, vercel-react-best-practices_
+  - [x] 10.6 Write the intensity monotonicity property test
+    - Files: `lib/game/intensity.property.test.ts`
+    - **Property 4: Intensity is monotonic within a Run**; reuse `lib/game/testing/arbitraries.ts` to generate event sequences with no `REPLAY`, `RETURN_TO_ENTRANCE`, or recovery reset, `numRuns: 100` minimum
+    - Done when: the property passes and fails against a reducer edited to decrement `intensity` on `RETRY`
+    - _Requirements: 9.1, 9.2_
+    - _Skills: test-driven-development_
+  - [~] 10.7 Test pause, resume, and unmount cleanup
+    - Files: `components/Atmosphere.lifecycle.test.tsx`
+    - Pause: an IntersectionObserver entry with zero intersection removes the dust ticker callback and pauses the fog timelines; `document.hidden = true` plus `visibilitychange` pauses every layer
+    - Resume: visible again restores the ticker callback and resumes each fog timeline at the `time()` it paused at
+    - Cleanup: unmounting `Atmosphere`, `DistortionFilter`, and a `ChallengeSection` leaves `ScrollTrigger.getAll().length === 0`, zero `gsap.ticker` listeners (spied add/remove counts match), and zero IntersectionObserver or `visibilitychange` listeners
+    - Done when: the test passes
+    - _Requirements: 17.6, 17.7, 17.8_
+    - _Skills: gsap-performance, gsap-scrolltrigger, gsap-react, test-driven-development_
+
+- [ ] 11. FinalReveal and ReplayExperience
+  - Depends on: Tasks 7, 8, and 10
+  - **Risk:** flash safety in the final reveal: Property 7 covers only Scare_Variants, so the reveal must derive its opacity and filter keyframes from its own luminance track and pass the same 4.10 checker
+  - **Risk:** replay ordering: the Scroll_Gate must re-lock (later Challenges and FinalReveal unrendered) in the same commit as `REPLAY`, before the scroll starts, or the tween targets a stale position
+  - [~] 11.1 Build the final reveal timeline and its luminance track
+    - Files: `lib/motion/finalReveal.ts`, `lib/motion/finalReveal.test.ts`
+    - `finalRevealTrack(reducedMotion)` returns `LuminanceKeyframe[]`; `buildFinalRevealTimeline(root, { reducedMotion, soundEnabled, requestSwell })` derives its opacity and filter keyframes from that track and ends with every copy line, the Fiction_Notice, and the replay control at full opacity
+    - Full motion: 2000–6000 ms total, built from the motion tokens; `requestSwell` is called once from the first tick only when `soundEnabled`
+    - Reduced motion, via the `(prefers-reduced-motion: reduce)` branch of `gsap.matchMedia()`: an opacity-only reveal that shows every line, the Fiction_Notice, and the replay control within 500 ms
+    - Unit tests: the full-motion duration is within 2000–6000 ms; both tracks give `maxFlashesPerSecond ≤ 3` and `maxRedFraction ≤ 0.25`; the reduced branch ends within 500 ms with no `x`, `y`, `scale`, or `rotation` tweens; `requestSwell` is never called with sound off
+    - Done when: the tests pass
+    - _Requirements: 8.1, 8.2, 10.3, 10.4, 10.5, 10.11, 12.4_
+    - _Skills: gsap-timeline, gsap-core, test-driven-development_
+  - [~] 11.2 Build FinalReveal and ReplayExperience
+    - Files: `components/FinalReveal.tsx`, `components/ReplayExperience.tsx`, `components/FinalReveal.test.tsx`
+    - `FinalReveal` props per design.md: `{ onReveal: () => void; reducedMotion: boolean; soundEnabled: boolean }`; renders a display heading with `tabindex="-1"` and the `final.survived`, `final.congrats`, and `final.alone` copy, the `fictionNotice`, the Tetum `name-meaning` entry (words and English meaning together) with its `pendingNote` beside it while `verification === 'unverified'`, and `ReplayExperience`
+    - Inside `useGSAP`, a ScrollTrigger with `start: 'center bottom'` (50% of the 100dvh section visible) and `once: true` builds the 11.1 timeline once per mount, which is once per Run because replay and exit unmount the section; the swell goes through the controller to `audio.playFinalSwell`
+    - `ReplayExperience`: a native `<button>` labelled with the `replay` copy ("Enter MATEKLAMAR again"), visible and operable by CSS default so it is never hidden past the end of the sequence
+    - RTL tests: the three copy lines, the Fiction_Notice, the Tetum words, meaning, and pending note all render from `copy.ts`; the replay button's accessible name is the `replay` copy; the heading is not in the Tab order
+    - Done when: the tests pass
+    - _Requirements: 10.2, 10.4, 10.5, 14.3, 14.4, 14.7, 14.9, 15.6_
+    - _Skills: gsap-timeline, gsap-react, frontend-design, test-driven-development_
+  - [~] 11.3 Wire completion, Exit during the reveal, and the replay flow
+    - Files: `lib/controller/ExperienceController.ts`, `components/ScrollExperience.tsx`, `lib/motion/scroll.ts`
+    - On entering `complete`, post `live.complete` once to the polite region and focus the FinalReveal heading with `focus({ preventScroll: true })`
+    - Exit during the reveal: `EXIT` unmounts FinalReveal (its `useGSAP` revert kills the timeline) and `audio.stopAll()` stops the swell, both within 200 ms
+    - `replay()` handler:
+      - dispatch `REPLAY` through the reducer and leave the preference store and mute state untouched
+      - let `ScrollExperience` commit the re-locked Scroll_Gate (only the first ChallengeSection rendered)
+      - on the next frame, call `ScrollTrigger.refresh()`, then `scrollToSection(firstChallenge, reducedMotion, { maxDurationMs: 1500 })`, which uses ScrollToPlugin with `autoKill: true` in full motion and an instant `window.scrollTo` under reduced motion
+      - focus the first Challenge heading with `focus({ preventScroll: true })`
+      - call `audio.setIntensity(0)` and the first Challenge's ambient layer
+    - Extend `scrollToSection` with the optional `maxDurationMs` and keep the descent default unchanged
+    - Done when: `npm run typecheck` passes and the existing `lib/motion/scroll.test.ts` still passes
+    - _Requirements: 9.8, 10.1, 10.6, 10.7, 10.8, 10.9, 10.10, 10.12, 15.6_
+    - _Skills: gsap-plugins, gsap-scrolltrigger, gsap-react, test-driven-development_
+  - [~] 11.4 Test the replay flow and the completion announcement
+    - Files: `components/FinalReveal.flow.test.tsx`
+    - Completion: solving the last Challenge renders FinalReveal, posts `live.complete` exactly once, and focuses the FinalReveal heading
+    - Replay flow:
+      - activating replay shows "solved 0 of N" and no sound-choice controls, and the preference is unchanged
+      - when the `gsap.to` scroll call is made, the DOM holds only the first ChallengeSection and no FinalReveal
+      - the scroll tween's duration is ≤ 1.5 s in full motion, and `window.scrollTo` is called instantly under reduced motion
+      - focus ends on the first Challenge heading
+    - Done when: the test passes
+    - _Requirements: 10.6, 10.7, 10.8, 10.9, 10.10_
+    - _Skills: test-driven-development, gsap-plugins_
+  - [~] 11.5 Test the plays-once rule, reduced motion, and Exit during the reveal
+    - Files: `components/FinalReveal.motion.test.tsx`
+    - Plays once: firing the ScrollTrigger `onEnter` twice, and scrolling away and back, builds the timeline once; a new Run after replay builds it once more
+    - Reduced motion: with `prefers-reduced-motion: reduce` mocked, every copy line, the Fiction_Notice, and the replay button are at full opacity within 500 ms (fake timers) and no transform tween runs
+    - Sound: with sound off, `playFinalSwell` is never called; with sound on, it is called once
+    - Exit: dispatching `EXIT` mid-sequence kills the timeline and calls `stopAll` within 200 ms
+    - Done when: the test passes
+    - _Requirements: 10.3, 10.11, 10.12, 12.3_
+    - _Skills: gsap-timeline, gsap-react, test-driven-development_
+
+- [ ] 12. Error handling
+  - Depends on: Tasks 7, 8, and 11
+  - **Risk:** a GSAP initialization error thrown inside `useGSAP` reaches the section error boundary and replaces readable content with a recovery panel, which breaks Req 18.5; animation setup must catch its own failures so only render errors reach the boundary
+  - [~] 12.1 Build the per-section error boundary and the in-theme recovery screen
+    - Files: `components/SectionBoundary.tsx`, `components/SectionRecovery.tsx`, `lib/content/copy.ts`, `components/ScrollExperience.tsx`, `lib/controller/ExperienceController.ts`, `components/SectionBoundary.test.tsx`
+    - Add to `copy.ts`: `recovery.failed` ("This passage failed to open", from design.md "Error Handling") and `recovery.reload` for the route-level reload control; the reset control reuses `exit.return`
+    - `SectionBoundary` uses the same `catchError` boundary mechanism as 8.2 and wraps `HauntedEntrance`, `DescentSection`, each `ChallengeSection`, and `FinalReveal` in `ScrollExperience`; on error it renders `SectionRecovery` in place of only that section; `ControlBar` stays outside every boundary and remains operable
+    - Controller `recover()`:
+      - call `audio.stopAll()` and close any overlay
+      - reach `entrance` with the existing reducer: dispatch `EXIT` then `RETURN_TO_ENTRANCE`, or only `RETURN_TO_ENTRANCE` from `exited`
+      - suppress the `live.exited` message and exit-state focus for this compound reset
+      - keep the Sound_Preference, scroll the entrance into view within 1 s, and focus START
+    - RTL tests: a section that throws on render is replaced by the recovery panel while the other sections and the ControlBar stay rendered and operable; the reset control stops audio, returns to `entrance` with zeros, keeps the preference, and calls `window.scrollTo` with top 0 within 1 s (fake timers)
+    - Done when: the tests pass
+    - _Requirements: 14.1, 18.1, 18.2_
+    - _Skills: systematic-debugging, vercel-react-best-practices, test-driven-development_
+  - [~] 12.2 Build the route-level fallbacks for a nested failure
+    - Files: `app/error.tsx`, `app/global-error.tsx`, `app/error.test.tsx`
+    - `app/error.tsx` (`'use client'`): full-viewport in-theme screen with the static wordmark, its own `<title>`, and a native reload control labelled `recovery.reload` that reloads `/`
+    - `app/global-error.tsx` (`'use client'`): defines its own `<html>` and `<body>`, applies the dark theme inline from `lib/design/tokens.ts` values (it receives no app styles), and shows the static wordmark and the same reload control
+    - Neither screen animates, plays sound, or imports GSAP or the audio manager
+    - Tests: a `SectionRecovery` forced to throw is not caught by its own `SectionBoundary` and reaches the route boundary; `app/error.tsx` renders the wordmark and a reload button whose click calls `window.location.assign('/')` (spied); `renderToStaticMarkup` of `app/global-error.tsx` contains `<html`, `<body`, the wordmark, and the reload button
+    - Done when: the tests pass
+    - _Requirements: 13.4, 18.3_
+    - _Skills: systematic-debugging, vercel-react-best-practices, test-driven-development_
+  - [~] 12.3 Keep content readable when animation fails to initialize
+    - Files: `lib/motion/safeAnimate.ts`, `components/HauntedEntrance.tsx`, `components/DescentSection.tsx`, `components/ChallengeSection.tsx`, `components/FinalReveal.tsx`, `components/Atmosphere.tsx`, `components/AnimationFailure.test.tsx`
+    - `safeAnimate(setup)`: runs a `useGSAP` setup in try/catch; on a throw it reverts any partial context so no inline `opacity`, `visibility`, or `transform` stays on the targets, and swallows the error so it never reaches a section boundary
+    - Wrap every component animation setup in `safeAnimate`; CSS keeps all content visible by default and GSAP sets hidden start states only inside the wrapped setup
+    - RTL test with `gsap.timeline`, `gsap.from`, and `gsap.matchMedia` mocked to throw: play from entrance through two solved Challenges; every unlocked section has no inline `opacity: 0`, `visibility: hidden`, or `transform`; every Answer_Option is clickable and advances the game; locked sections are absent from the DOM; no recovery panel renders
+    - Done when: the test passes
+    - _Requirements: 18.5_
+    - _Skills: systematic-debugging, gsap-react, test-driven-development_
+  - [~] 12.4 Complete the experience when Web Audio is unavailable
+    - Files: `lib/audio/defaultContextFactory.ts`, `components/HorrorLanding.tsx`, `components/AudioUnavailable.flow.test.tsx`
+    - `defaultContextFactory()` throws a typed `AudioUnavailableError` when `globalThis.AudioContext` is undefined, otherwise returns `new AudioContext()`; `HorrorLanding` passes it to `createHorrorAudioManager` so both "API missing" and "context fails" reach the 6.1 failure path
+    - Flow test, run once with `AudioContext` undefined and once with a factory that throws:
+      - ENABLE SOUND sets the preference to `disabled` and posts `live.soundUnavailable` exactly once
+      - the Mute_Control's accessible name is the `mute.off` copy
+      - the Visitor reaches `descent`, `challenge`, a wrong answer, the scare, retry, every correct answer, and `complete`
+      - no error is shown, and a `console.error` spy records zero calls
+    - Done when: the test passes
+    - _Requirements: 2.13, 12.12, 12.15, 18.4_
+    - _Skills: systematic-debugging, test-driven-development_
+
+- [~] 13. Checkpoint: full experience
+  - Depends on: Tasks 9–12
+  - Files: `docs/manual-checks.md` ("Quality gate results" and "JS budget" sections)
+  - Run `npm run check` and `npm run build`; fix any failure in source with no suppression comments or skipped tests. Ensure all tests pass, ask the user if questions arise.
+  - If `scripts/measure-js.mjs` exists, start `next start` as a background process, run `npm run measure-js`, record the measured gzip total against the 250 KB budget, and stop the server; otherwise record in `docs/manual-checks.md` that the cold-load JS measurement is deferred to Task 14, which creates the script
+  - Done when: `npm run check` and `npm run build` both exit 0 and `docs/manual-checks.md` holds either the measured JS total or the deferral note
+  - _Requirements: 17.10, 20.10, 20.11, 20.12_
+  - _Skills: verification-before-completion_
+
+- [~] 14. Accessibility, responsive, and performance passes
+  - Depends on: Task 13
+  - Files: `scripts/measure-js.mjs` (new), `docs/manual-checks.md` ("Accessibility audit", "Responsive pass", and "JS budget" sections), plus any component, stylesheet, or `app/` file a finding traces to
+  - Accessibility audit against the web-design-guidelines skill:
+    - Walk every row of the design.md "Focus map per phase" with the keyboard alone and record the observed focus target per row; focus never lands on `document.body`
+    - Every focusable control shows a focus indicator at least 2 CSS px thick with ≥ 3:1 contrast against adjacent colors at every Intensity_Level, computed with `contrastRatio` from `lib/design/color.ts`
+    - `aria-hidden` sits only on decorative layers (atmosphere, distortion filter, ScrollIndicator, progress glyph row, control icons, scare art) and never on an element holding readable text or a focusable descendant
+    - Locked sections are absent from the DOM, so they need no `inert`; while the overlay is open, every top-level sibling except the overlay and the ControlBar carries `inert`
+    - The Mute_Control's accessible name equals the `mute.on` or `mute.off` copy for the current Sound_Preference, states both the action and the current sound state, and has no `aria-pressed`
+    - Every control has a touch target of at least 44×44 CSS px with at least 8 CSS px between adjacent targets, and every interaction works with taps and single-finger vertical scrolling alone
+    - The page has zero `<a>` elements, every rendered button produces an observable change when activated, and no starter content remains. Verify only, without removing anything (7.10 performs the removal): `app/page.tsx` renders only the entrance shell and `HorrorLanding`, the starter `public/` SVGs (`next.svg`, `vercel.svg`, `file.svg`, `globe.svg`, `window.svg`) are absent, and the build output contains no create-next-app starter copy and no Next.js or Vercel logos; record any leftover as a finding traced back to 7.10
+  - Responsive pass at widths 320, 390, 768, 1024, 1440, and 1920 CSS px (height 800) and at a 640×360 landscape viewport, in the `entrance`, `challenge`, `scaring`, `complete`, and `exited` Phases:
+    - `document.documentElement.scrollWidth <= window.innerWidth` (no horizontal overflow)
+    - The ControlBar sits inside the `env(safe-area-inset-*)` insets and never overlaps the retry control, the Entrance_Section content at the initial scroll position, or any control scrolled to the vertical center of the viewport (Req 16.9)
+    - Body text lines are ≤ 75 characters, body copy and Answer_Option labels render at ≥ 16 CSS px with no clipping, and in landscape the question and every Answer_Option have zero bounding-box overlap
+    - The Entrance_Section fills at least 100dvh and shows the Content_Warning, the Fiction_Notice, and both sound choices in the first viewport
+    - A resize or orientation change preserves game state, Sound_Preference, and relative scroll position, and re-lays out within 500 ms
+  - Performance:
+    - Create `scripts/measure-js.mjs`; it reads nothing printed by `next build` and exits 1 with a message if `.next/BUILD_ID` is missing
+    - The script spawns `next start -p 3100` as a child process, waits for `/` to return 200, and kills the child on success and on failure
+    - It launches Chromium through `@playwright/test` in a new browser context (cold cache), or the browser named by `MEASURE_BROWSER_CHANNEL` (for example `msedge`) if the bundled Chromium is not installed, and loads `/` with `waitUntil: 'networkidle'` and no interaction
+    - For every response with resource type `script`, it counts `(await response.request().sizes()).responseBodySize` as the gzip transfer size; a script response without `content-encoding: gzip` is counted at its `zlib.gzipSync` size and flagged in the output
+    - It prints each URL with its size and the total, and exits 1 when the total exceeds 250 KB, counted as 250,000 bytes
+    - Run `npm run build`, then `npm run measure-js`, and record the date, the per-request list, and the total in "JS budget"
+    - Review every GSAP call and CSS animation in `components/` and `lib/`: animated CSS properties are only transform aliases (`x`, `y`, `scale`, `rotation`), `opacity`/`autoAlpha`, and `filter`, plus SVG `attr` and canvas drawing; no `width`, `height`, `top`, `left`, `margin`, or `padding`
+    - No raster image is shipped; every graphic is inline SVG or canvas
+    - Every `gsap.ticker.add`, `addEventListener`, `requestAnimationFrame`, IntersectionObserver, and ScrollTrigger has a paired removal in its cleanup, and the 10.7 pause, resume, and cleanup tests pass
+  - **Risk:** JS budget. Design measured 215 KB with GSAP, leaving about 35 KB for app code. If the total is over budget, profile the largest chunks with the systematic-debugging skill and cut code; never raise the budget
+  - Done when: `npm run measure-js` exits 0 with the recorded total ≤ 250 KB, every audit and responsive check is recorded as passed in `docs/manual-checks.md`, and `npm run check` exits 0
+  - _Requirements: 1.1, 1.6, 1.7, 1.8, 2.1, 2.4, 13.7, 15.1, 15.3, 15.9, 15.10, 15.12, 15.13, 16.1, 16.2, 16.3, 16.4, 16.5, 16.6, 16.7, 16.9, 17.5, 17.6, 17.7, 17.8, 17.9, 17.10_
+  - _Skills: web-design-guidelines, vercel-react-best-practices, gsap-performance, systematic-debugging, verification-before-completion_
+
+- [~] 15. Browser-level checks
+  - Depends on: Task 14
+  - Files: `playwright.config.ts` (new), `e2e/helpers.ts`, `e2e/keyboard-run.spec.ts`, `e2e/reduced-motion.spec.ts`, `e2e/responsive.spec.ts`, `e2e/scroll-gate.spec.ts`, `e2e/console.spec.ts`, `e2e/browser-apis.spec.ts`, `docs/manual-checks.md` ("Browser-level checks" and "Perceptual checks" sections)
+  - `playwright.config.ts`: one Chromium project; `webServer` runs `npm run build && npx next start -p 3200` with `reuseExistingServer: false` and a 180 s timeout, so Playwright owns the server lifecycle; `testDir: 'e2e'`
+  - `e2e/helpers.ts` reads correct and wrong option ids from `lib/content/challenges.ts` so specs never hard-code answers
+  - Specs:
+    - Keyboard-only full Run: Tab, Shift+Tab, Enter, and Space only, from the sound choice through one wrong answer, retry, every correct answer, and the replay control in the Final_Reveal_Section; the URL path stays `/` throughout
+    - Reduced-motion Run with `page.emulateMedia({ reducedMotion: 'reduce' })` before navigation: START jumps to the descent with no scroll tween, a wrong answer still shows retry, and every final-reveal line is at opacity 1 within 500 ms
+    - Responsive: the six widths 320, 390, 768, 1024, 1440, and 1920 CSS px assert `scrollWidth <= innerWidth` in `entrance`, `challenge`, and `scaring`
+    - Scroll progression and Scroll_Gate: after START only the first ChallengeSection and the sealed passage follow the descent; sections after the current unsolved Challenge are absent from the DOM; each correct answer adds exactly one section; FinalReveal is absent until the last Challenge is solved
+    - Console: a full Run with one wrong answer records zero console errors and zero `pageerror` events, once with sound enabled and once with sound disabled
+    - Browser APIs: an init script counts calls to `requestFullscreen`, `requestPointerLock`, and `navigator.vibrate`; a full Run with one wrong answer records zero calls
+  - Run `npx playwright install chromium`, then `npm run test:e2e`; if the Chromium download fails, record the error in `docs/manual-checks.md`, then write and execute a manual checklist there that covers every spec above, with the date, browser and version, and pass or fail for each check
+  - Manual perceptual checks, either way, recorded with date, browser and version, the measured value, and pass or fail:
+    - Flash review of each of the six Scare_Variants at Intensity_Level 0 and N in both motion modes
+    - Audio layers: ambience, wind, whispers, suspense growth per level, every stinger, the final swell, and mute silencing within 100 ms
+    - Lighthouse mobile preset against `next start`, median of 3 runs: LCP ≤ 2.5 s, CLS ≤ 0.1, performance ≥ 85, accessibility ≥ 95
+    - Desktop Chromium performance trace of a 10 s scroll: at most 5% of frames over 33.4 ms
+    - Chromium with 4× CPU throttle: input-to-paint ≤ 200 ms over 10 selections, scare onset ≤ 150 ms, and audio onset ≤ 50 ms
+    - Record measured values only; a check that was not run is recorded as "not run" with the reason
+  - **Risk:** the Chromium download can be blocked on a restricted network; the manual checklist is the fallback Req 20.8 permits
+  - Done when: `npm run test:e2e` exits 0, or the manual checklist records every check with date, browser, and pass, and every perceptual check has a recorded measured value
+  - _Requirements: 1.1, 1.6, 3.7, 5.8, 8.1, 8.2, 8.8, 12.4, 15.1, 15.11, 16.1, 17.1, 17.2, 17.3, 17.4, 17.12, 17.13, 17.14, 18.8, 20.8, 20.9_
+  - _Skills: verification-before-completion, systematic-debugging, web-design-guidelines_
+
+- [~] 16. README
+  - Depends on: Task 15
+  - Files: `README.md`
+  - Rewrite `README.md` to describe only what exists in the repository:
+    - The experience: a single-route cinematic horror run with sound choice, descent, Challenges, jump scares, final reveal, replay, and exit
+    - How to run, test, and build: `npm run dev`, `npm run check`, `npm run test:e2e`, `npm run build`, `npm run measure-js`
+    - The six Kiro steering files in `.kiro/steering/`, each by file name and topic
+    - The hooks by file identifier and trigger: `on-save-quality` (PostFileSave) and `on-task-quality` (PostTaskExec), with the scripts each runs
+    - The spec location `.kiro/specs/mateklamar-horror-experience/`
+    - The installed skills in `.kiro/skills`, each with the source listed in `skills-lock.json`
+    - The cultural-respect and fiction note: every scenario is fictional and depicts no real Timorese folklore or sacred practice
+    - The Tetum gloss of "mate" and "klamar", stated as unverified pending native-speaker confirmation
+  - No claim of a Kiro feature, hook, steering file, skill, or spec that is not configured in the repository
+  - Done when: every steering file, hook file, skill directory, and spec path named in `README.md` exists on disk, each hook is named by file identifier and trigger, and no starter Next.js README text remains
+  - _Requirements: 21.8_
+  - _Skills: verification-before-completion_
+
+- [~] 17. Final QA
+  - Depends on: Task 16
+  - Files: `docs/manual-checks.md` ("Final quality gate results" and "Traceability gaps" sections), plus any source file a failure traces to
+  - Run in order: `npm run format:check`, `npm run typecheck`, `npm run lint`, `npm run test`, `npm run build`, `npm run measure-js`, and `npm run test:e2e` (or re-execute the Task 15 manual checklist if Chromium is unavailable)
+  - Record for every command the date, exit code, and key output (file count, error count, test and property counts, build route summary, JS total, e2e pass count) under "Final quality gate results"
+  - Fix every failure at its source with no suppression or disable comments and no skipped tests, then rerun the full sequence
+  - Confirm zero `any` types, `as any` casts, `@ts-ignore`, and `@ts-nocheck` in application source outside test files
+  - Confirm a unit test exists for each Req 20.7 behavior (sound choice, mute, unmute, no audio before a gesture, retry, replay, Scroll_Gate locking, Scroll_Gate unlocking, exit) and record each test file
+  - Confirm `skills-lock.json` exists and every skill under `.kiro/skills` is a real directory, not a symbolic link (no entry with a `LinkType`), with a matching `skills-lock.json` entry (Req 21.9)
+  - Walk the design.md "Requirements Traceability Matrix" and list under "Traceability gaps" every criterion from 1.1 to 21.9 without a passing unit, property, e2e, or manual check
+  - Done when: all seven commands exit 0 (or the manual checklist passes), their results are recorded, and the traceability gap list is recorded as empty or names each open criterion
+  - _Requirements: 19.3, 20.7, 20.10, 20.11, 20.12, 21.7, 21.9_
+  - _Skills: verification-before-completion, requesting-code-review_
+
+## Notes
+
+- No task is optional; every test sub-task is required.
+- Dependencies are expressed in the Task Dependency Graph below.
+- Each property test carries the tag comment `Feature: mateklamar-horror-experience, Property N: <text>`.
+
+## Task Dependency Graph
+
+```json
+{
+  "waves": [
+    { "id": 0, "tasks": ["1.1"] },
+    { "id": 1, "tasks": ["1.2"] },
+    { "id": 2, "tasks": ["1.3"] },
+    { "id": 3, "tasks": ["1.4"] },
+    { "id": 4, "tasks": ["2.1", "3.1", "4.1", "4.6", "4.8", "4.10"] },
+    { "id": 5, "tasks": ["2.2", "3.2", "3.5", "3.6", "4.2", "4.7", "4.9", "4.11"] },
+    { "id": 6, "tasks": ["2.3", "3.3", "4.3", "4.12"] },
+    { "id": 7, "tasks": ["3.4", "4.4", "4.5"] },
+    { "id": 8, "tasks": ["5"] },
+    { "id": 9, "tasks": ["6.1"] },
+    { "id": 10, "tasks": ["6.2"] },
+    { "id": 11, "tasks": ["6.3", "6.4"] },
+    { "id": 12, "tasks": ["6.5"] },
+    { "id": 13, "tasks": ["7.1", "7.2", "7.3", "7.4", "7.5", "7.8"] },
+    { "id": 14, "tasks": ["7.6", "7.9"] },
+    { "id": 15, "tasks": ["7.7", "7.10"] },
+    { "id": 16, "tasks": ["8.1", "8.3"] },
+    { "id": 17, "tasks": ["8.2", "8.4", "8.5", "8.6", "8.7", "8.8", "8.9"] },
+    { "id": 18, "tasks": ["8.10"] },
+    { "id": 19, "tasks": ["8.11", "8.12", "8.13"] },
+    { "id": 20, "tasks": ["9"] },
+    { "id": 21, "tasks": ["10.1", "10.6"] },
+    { "id": 22, "tasks": ["10.2"] },
+    { "id": 23, "tasks": ["10.3"] },
+    { "id": 24, "tasks": ["10.4"] },
+    { "id": 25, "tasks": ["10.5"] },
+    { "id": 26, "tasks": ["10.7"] },
+    { "id": 27, "tasks": ["11.1"] },
+    { "id": 28, "tasks": ["11.2"] },
+    { "id": 29, "tasks": ["11.3"] },
+    { "id": 30, "tasks": ["11.4", "11.5"] },
+    { "id": 31, "tasks": ["12.1", "12.3", "12.4"] },
+    { "id": 32, "tasks": ["12.2"] },
+    { "id": 33, "tasks": ["13"] },
+    { "id": 34, "tasks": ["14"] },
+    { "id": 35, "tasks": ["15"] },
+    { "id": 36, "tasks": ["16"] },
+    { "id": 37, "tasks": ["17"] }
+  ]
+}
+```
