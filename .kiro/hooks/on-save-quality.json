@@ -1,0 +1,17 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Format on save",
+      "trigger": "PostFileSave",
+      "matcher": "(^|[\\\\/])(app|components|lib)[\\\\/].*\\.(tsx?|css)$",
+      "action": { "type": "command", "command": "node scripts/hook-file.mjs format:file" }
+    },
+    {
+      "name": "Lint on save",
+      "trigger": "PostFileSave",
+      "matcher": "(^|[\\\\/])(app|components|lib)[\\\\/].*\\.(tsx?|css)$",
+      "action": { "type": "command", "command": "node scripts/hook-file.mjs lint:file" }
+    }
+  ]
+}
